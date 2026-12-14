@@ -46,6 +46,8 @@ fi
 CODE_DIR="${CODE_DIR:-$HOME/code}"
 REPORT=""
 PENDING=""
+FETCHED=""
+BASE=""
 HERE=$(pwd -P)
 
 gh auth status >/dev/null 2>&1 || { echo "gh is not authenticated. Run: gh auth login" >&2; exit 1; }
@@ -78,9 +80,20 @@ base_ref() {
   echo "$ref"
 }
 
+# Succeeds when commit $2 is already in the remote default branch of repo $1.
+# Sets BASE to that branch. Fetches once per repo, tracked in FETCHED.
+on_base_branch() {
+  if [ "$FETCHED" != "$1" ]; then
+    git -C "$1" fetch --quiet origin 2>/dev/null || true
+    FETCHED="$1"
+  fi
+  BASE=$(base_ref "$1")
+  [ -n "$BASE" ] && git -C "$1" merge-base --is-ancestor "$2" "$BASE" 2>/dev/null
+}
+
 process_repo() {
   local repo="$1" wt branch label num info state pr_head head_sha reason force sha
-  local base fetched=0 on_base
+  local on_base
   git -C "$repo" worktree prune
 
   while IFS= read -r wt <&3; do
@@ -101,28 +114,30 @@ process_repo() {
         info=$(cd "$wt" && gh pr view "$num" --json state,headRefOid \
           --jq '"\(.state) \(.headRefOid)"' 2>/dev/null || true)
       fi
-      if [ "$fetched" = 0 ]; then
-        git -C "$repo" fetch --quiet origin 2>/dev/null || true
-        fetched=1
-      fi
-      base=$(base_ref "$repo")
-      if [ -n "$base" ] && git -C "$repo" merge-base --is-ancestor "$head_sha" "$base" 2>/dev/null; then
+      if on_base_branch "$repo" "$head_sha"; then
         on_base=1
       fi
     fi
 
     state="${info%% *}"
     pr_head="${info#* }"
+    reason=""
 
     case "$state" in
       MERGED|CLOSED) ;;
       "")
-        if [ "$on_base" = 1 ]; then
+        if [ -n "$branch" ]; then
+          if on_base_branch "$repo" "$head_sha"; then
+            state="NO_PR"
+            on_base=1
+            reason="no PR, and no commits beyond $BASE"
+          else
+            echo "  skip $label (no PR)"; continue
+          fi
+        elif [ "$on_base" = 1 ]; then
           state="ON_BASE"
-        elif [ -n "$branch" ]; then
-          echo "  skip $label (no PR)"; continue
         else
-          echo "  skip $label (detached HEAD, no matching PR, not on $base)"; continue
+          echo "  skip $label (detached HEAD, no matching PR, not on ${BASE:-the base branch})"; continue
         fi
         ;;
       *) echo "  skip $label (PR is $state)"; continue ;;
@@ -133,7 +148,6 @@ process_repo() {
       continue
     fi
 
-    reason=""
     force=""
     if [ "$state" = "CLOSED" ]; then
       reason="PR was closed without a merge"

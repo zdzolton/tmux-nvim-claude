@@ -158,6 +158,8 @@ Run it from the folder that holds your repos, outside any worktree. It removes a
 
 A worktree with a detached HEAD has no branch to look up. The script finds its PR from the directory name instead. Name review worktrees `<repo>-pr<N>-<text>`, for example `myrepo-pr272-review`. The script then checks PR `<N>`. It also removes a clean detached worktree when its HEAD is already in the remote default branch. It runs `git fetch` first. It skips any other detached worktree and says why.
 
+A worktree on a branch with no PR is skipped. If it is clean and has no commits beyond the remote default branch, the script asks first instead. It could be finished work or a worktree you just made. With `--no-prompt` it keeps the worktree and lists it.
+
 ## Extras that live in other repos
 
 ### Window namer

@@ -58,6 +58,8 @@ git worktree add -q --detach "$CODE_DIR/proj-onbase" "$C1"
 git worktree add -q --detach "$CODE_DIR/proj-pr7-dirty" "$OFFBASE"
 echo x >"$CODE_DIR/proj-pr7-dirty/untracked"
 git worktree add -q --detach "$CODE_DIR/proj-pr99-review" "$OFFBASE"
+git worktree add -q -b fresh "$CODE_DIR/proj-fresh" "$C1"
+git worktree add -q -b ahead "$CODE_DIR/proj-ahead" "$OFFBASE"
 
 cd "$WORK" || exit 1
 out=$("$REPO/bin/prune-worktrees" --no-prompt 2>&1)
@@ -74,6 +76,11 @@ check "keeps a dirty detached worktree" "$(gone proj-pr7-dirty)" "no"
 check "lists the dirty one as needing confirmation" "$(has 'proj: proj-pr7-dirty (uncommitted changes)')" "yes"
 check "names the unmatched worktree in the skip line" "$(has 'skip proj-misc (detached HEAD, no matching PR')" "yes"
 check "reports the removed commit" "$(has "proj: proj-pr7-review was $(git -C "$CODE_DIR/proj" rev-parse --short "$OFFBASE")")" "yes"
+
+check "keeps a branch worktree with no PR that sits on the base branch" "$(gone proj-fresh)" "no"
+check "lists it for confirmation with the reason" "$(has 'proj: fresh (no PR, and no commits beyond origin/main)')" "yes"
+check "keeps its branch" "$(git -C "$CODE_DIR/proj" branch --list fresh | wc -l | tr -d ' ')" "1"
+check "skips a branch worktree with own commits and no PR" "$(has 'skip ahead (no PR)')" "yes"
 
 # Merged PR with a different head: asks first.
 git -C "$CODE_DIR/proj" worktree add -q --detach "$CODE_DIR/proj-pr7-moved" "$OFFBASE"
