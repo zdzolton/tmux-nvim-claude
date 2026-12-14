@@ -9,17 +9,38 @@ Walk through a diff one hunk at a time. Never start unprompted. The user must as
 
 ## Pick the source
 
+Take all line numbers from a local diff of the files on disk. Do not use `gh pr diff`. It reads the live PR, and the files on disk can be older.
+
 **Own work, before push (no PR yet):**
 - Use the current worktree. Do not create a new one.
-- Diff against the merge base with `main`: `git diff $(git merge-base origin/main HEAD)`.
+- Find the base: `git symbolic-ref --short refs/remotes/origin/HEAD`.
+- Diff against the merge base: `git diff $(git merge-base <base> HEAD)`.
 
 **Own PR, already open:**
-- Use the PR branch worktree if it exists. Get the diff with `gh pr diff <n>`.
+- Find the PR branch worktree with `git worktree list`. If it exists, use it.
+- If it does not exist, make a review worktree as shown for someone else's PR.
+- Get the base from `gh pr view <n> --json baseRefName`. Do not assume `main`, because a stacked PR has another base.
 
 **Someone else's PR:**
 - Do not touch the current working directory or branch.
-- Create a separate git worktree: `gh pr checkout` inside a fresh worktree, or `git worktree add` and fetch the PR ref.
-- When the walkthrough ends, remove the review worktree with `git worktree remove <path>` from the main repo. Delete the local branch with `git branch -D` only after `gh pr list --state all --head <branch>` shows a merged PR. Do not delete remote branches.
+- Get the PR head and base: `gh pr view <n> --json headRefOid,baseRefName`. Keep `headRefOid`.
+- Make a detached review worktree from the main repo. Name it `<repo>-pr<n>-review`. `prune-worktrees` reads the PR number from this name.
+  ```
+  git fetch origin pull/<n>/head <baseRefName>
+  git worktree add --detach ../<repo>-pr<n>-review FETCH_HEAD
+  ```
+- Do not use `gh pr checkout`. It makes a local branch that can collide with your own branches. It adds a remote for a fork PR.
+- Diff in the worktree: `git diff $(git merge-base origin/<baseRefName> HEAD) HEAD`.
+- Run the diff from inside the review worktree. If the diff is empty, the PR is probably merged. Tell the user and stop.
+
+**Keep the worktree at the PR head:**
+- Compare `headRefOid` with `gh pr view <n> --json headRefOid` after every 5 steps and before you end.
+- If the head moved, tell the user in one line. Offer to fetch it again and rebuild the step list. Do not continue on the old commit without the user's answer.
+
+**When the walkthrough ends:**
+- Remove the review worktree with `git worktree remove <path>` from the main repo.
+- If you cannot remove it, leave it. `prune-worktrees` removes it after the PR merges.
+- The review worktree has no branch, so there is nothing to delete. Do not delete remote branches.
 
 ## Mechanics
 
