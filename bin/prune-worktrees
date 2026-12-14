@@ -56,31 +56,80 @@ confirm() {
   [[ "$ans" =~ ^[Yy]$ ]]
 }
 
+# Prints the PR number in a worktree directory name such as repo-pr272-review.
+pr_number_from_dir() {
+  local name
+  name=$(basename "$1")
+  if [[ "$name" =~ -pr-?([0-9]+)(-|$) ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
+# Prints the remote default branch of a repo, for example origin/main.
+base_ref() {
+  local ref
+  ref=$(git -C "$1" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)
+  if [ -z "$ref" ]; then
+    for ref in origin/main origin/master; do
+      git -C "$1" rev-parse --verify --quiet "$ref" >/dev/null && break
+      ref=""
+    done
+  fi
+  echo "$ref"
+}
+
 process_repo() {
-  local repo="$1" wt branch info state pr_head head_sha reason force sha
+  local repo="$1" wt branch label num info state pr_head head_sha reason force sha
+  local base fetched=0 on_base
   git -C "$repo" worktree prune
 
   while IFS= read -r wt <&3; do
     branch=$(git -C "$wt" branch --show-current 2>/dev/null || true)
-    if [ -z "$branch" ]; then
-      echo "  skip $wt (detached HEAD)"
-      continue
+    head_sha=$(git -C "$wt" rev-parse HEAD)
+    on_base=0
+    info=""
+
+    if [ -n "$branch" ]; then
+      label="$branch"
+      info=$(cd "$wt" && gh pr list --head "$branch" --state all --limit 1 \
+        --json state,headRefOid \
+        --jq 'if length == 0 then empty else .[0] | "\(.state) \(.headRefOid)" end' || true)
+    else
+      label=$(basename "$wt")
+      num=$(pr_number_from_dir "$wt")
+      if [ -n "$num" ]; then
+        info=$(cd "$wt" && gh pr view "$num" --json state,headRefOid \
+          --jq '"\(.state) \(.headRefOid)"' 2>/dev/null || true)
+      fi
+      if [ "$fetched" = 0 ]; then
+        git -C "$repo" fetch --quiet origin 2>/dev/null || true
+        fetched=1
+      fi
+      base=$(base_ref "$repo")
+      if [ -n "$base" ] && git -C "$repo" merge-base --is-ancestor "$head_sha" "$base" 2>/dev/null; then
+        on_base=1
+      fi
     fi
 
-    info=$(cd "$wt" && gh pr list --head "$branch" --state all --limit 1 \
-      --json state,headRefOid \
-      --jq 'if length == 0 then empty else .[0] | "\(.state) \(.headRefOid)" end' || true)
     state="${info%% *}"
     pr_head="${info#* }"
 
     case "$state" in
       MERGED|CLOSED) ;;
-      "") echo "  skip $branch (no PR)"; continue ;;
-      *) echo "  skip $branch (PR is $state)"; continue ;;
+      "")
+        if [ "$on_base" = 1 ]; then
+          state="ON_BASE"
+        elif [ -n "$branch" ]; then
+          echo "  skip $label (no PR)"; continue
+        else
+          echo "  skip $label (detached HEAD, no matching PR, not on $base)"; continue
+        fi
+        ;;
+      *) echo "  skip $label (PR is $state)"; continue ;;
     esac
 
     if [[ "$HERE/" == "$wt/"* ]]; then
-      echo "  skip $branch (you are running from inside it)"
+      echo "  skip $label (you are running from inside it)"
       continue
     fi
 
@@ -92,39 +141,40 @@ process_repo() {
     if [ -n "$(git -C "$wt" status --porcelain)" ]; then
       reason="${reason:+$reason; }uncommitted changes"
     fi
-    head_sha=$(git -C "$wt" rev-parse HEAD)
-    if [ "$state" = "MERGED" ] && [ "$head_sha" != "$pr_head" ]; then
+    if [ "$state" = "MERGED" ] && [ "$on_base" = 0 ] && [ "$head_sha" != "$pr_head" ]; then
       reason="${reason:+$reason; }local commits differ from the merged PR head"
     fi
 
     if [ -n "$reason" ]; then
       if [ "$DRY_RUN" = 1 ]; then
-        echo "  would ask: $branch ($reason)"
+        echo "  would ask: $label ($reason)"
         continue
       fi
       if [ "$INTERACTIVE" = 0 ]; then
-        echo "  kept $branch ($reason)"
-        PENDING="${PENDING}$(basename "$repo"): $branch ($reason)"$'\n'
+        echo "  kept $label ($reason)"
+        PENDING="${PENDING}$(basename "$repo"): $label ($reason)"$'\n'
         continue
       fi
-      if ! confirm "  $branch: $reason. Remove $wt anyway?"; then
-        echo "  kept $branch"
+      if ! confirm "  $label: $reason. Remove $wt anyway?"; then
+        echo "  kept $label"
         continue
       fi
       force="--force"
     elif [ "$DRY_RUN" = 1 ]; then
-      echo "  would remove: $branch ($state)"
+      echo "  would remove: $label ($state)"
       continue
     fi
 
-    sha=$(git -C "$repo" rev-parse --short "$branch")
+    sha=$(git -C "$repo" rev-parse --short "$head_sha")
     if ! git -C "$repo" worktree remove $force "$wt"; then
       echo "  FAILED to remove $wt" >&2
       continue
     fi
-    git -C "$repo" branch -D "$branch" >/dev/null
-    echo "  removed $branch ($state, was $sha)"
-    REPORT="${REPORT}$(basename "$repo"): $branch was $sha"$'\n'
+    if [ -n "$branch" ]; then
+      git -C "$repo" branch -D "$branch" >/dev/null
+    fi
+    echo "  removed $label ($state, was $sha)"
+    REPORT="${REPORT}$(basename "$repo"): $label was $sha"$'\n'
     if [ -d "$wt" ]; then
       echo "  note: $wt still exists. Check it, then delete it by hand."
     fi

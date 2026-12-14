@@ -154,7 +154,9 @@ nvim-open --focus <line>
 
 ### `prune-worktrees`
 
-Run it from the folder that holds your repos, outside any worktree. It removes a worktree only when the PR is merged, the tree is clean, and your HEAD equals the PR head. In a terminal it asks before anything riskier. Use `--dry-run` to see the plan and `--no-prompt` to never ask. `CODE_DIR` sets the folder to scan (default `~/code`). It needs an authenticated `gh`.
+Run it from the folder that holds your repos, outside any worktree. It removes a worktree only when the PR is merged, the tree is clean, and your HEAD equals the PR head.
+
+A worktree with a detached HEAD has no branch to look up. The script finds its PR from the directory name instead. Name review worktrees `<repo>-pr<N>-<text>`, for example `myrepo-pr272-review`. The script then checks PR `<N>`. It also removes a clean detached worktree when its HEAD is already in the remote default branch. It runs `git fetch` first. It skips any other detached worktree and says why. In a terminal it asks before anything riskier. Use `--dry-run` to see the plan and `--no-prompt` to never ask. `CODE_DIR` sets the folder to scan (default `~/code`). It needs an authenticated `gh`.
 
 ## Extras that live in other repos
 
